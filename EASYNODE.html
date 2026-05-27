@@ -1,0 +1,1288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UE Object → JSON Converter</title>
+  <meta name="description" content="Convert Unreal Engine Begin Object format text to clean JSON and visualise Blueprint nodes.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg-primary: #0a0a0f;
+      --bg-secondary: #12121a;
+      --bg-tertiary: #1a1a26;
+      --bg-input: #0e0e16;
+      --border: #2a2a3a;
+      --border-focus: #6c5ce7;
+      --text-primary: #e8e6f0;
+      --text-secondary: #8a8a9e;
+      --text-muted: #55556a;
+      --accent: #6c5ce7;
+      --accent-glow: rgba(108, 92, 231, 0.25);
+      --accent-hover: #7c6ef7;
+      --success: #00c9a7;
+      --success-glow: rgba(0, 201, 167, 0.2);
+      --error: #ff6b6b;
+      --error-glow: rgba(255, 107, 107, 0.15);
+      --json-key: #c792ea;
+      --json-string: #c3e88d;
+      --json-number: #f78c6c;
+      --json-bool: #89ddff;
+      --json-null: #546e7a;
+      --json-bracket: #8a8a9e;
+      --radius: 12px;
+      --transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background:
+        radial-gradient(ellipse 600px 400px at 20% 10%, rgba(108, 92, 231, 0.06), transparent),
+        radial-gradient(ellipse 500px 350px at 80% 90%, rgba(0, 201, 167, 0.04), transparent);
+      pointer-events: none; z-index: 0;
+    }
+
+    /* ── Header ─────────────────────────── */
+    header {
+      position: relative; z-index: 1;
+      padding: 20px 32px;
+      display: flex; align-items: center; gap: 14px;
+      flex-shrink: 0;
+    }
+    .logo {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), #a78bfa);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; font-weight: 700; color: #fff;
+      letter-spacing: -0.5px; flex-shrink: 0;
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+    header h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.3px; }
+    header h1 span { color: var(--text-muted); font-weight: 400; }
+
+    /* ── Main wrapper ──────────────────── */
+    .main {
+      position: relative; z-index: 1;
+      flex: 1; display: flex; flex-direction: column;
+      padding: 0 32px 32px;
+      min-height: 0;
+    }
+
+    /* ── Tab bar ───────────────────────── */
+    .tab-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 12px; flex-shrink: 0;
+    }
+    .tab-group {
+      display: flex; gap: 2px; background: var(--bg-secondary);
+      border-radius: 8px; padding: 3px;
+    }
+    .tab {
+      padding: 7px 18px; border: none; background: transparent;
+      color: var(--text-muted); font-family: 'Inter', sans-serif;
+      font-size: 12px; font-weight: 600; border-radius: 6px;
+      cursor: pointer; transition: all 0.15s; white-space: nowrap;
+    }
+    .tab:hover { color: var(--text-secondary); }
+    .tab.active { background: var(--accent); color: #fff; }
+
+    .actions-row { display: flex; align-items: center; gap: 8px; }
+
+    /* ── View panels ───────────────────── */
+    .view-panel {
+      flex: 1; min-height: 0;
+      display: flex; flex-direction: column;
+    }
+    .view-panel.hidden { display: none; }
+
+    textarea, .output-area {
+      flex: 1; width: 100%;
+      background: var(--bg-input); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 20px;
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      font-size: 13px; line-height: 1.7; color: var(--text-primary);
+      resize: none; outline: none;
+      transition: border-color var(--transition), box-shadow var(--transition);
+    }
+    textarea::placeholder { color: var(--text-muted); font-family: 'Inter', sans-serif; font-size: 13px; }
+    textarea:focus { border-color: var(--border-focus); box-shadow: 0 0 0 3px var(--accent-glow), inset 0 0 0 1px var(--border-focus); }
+
+    .output-area { overflow: auto; white-space: pre; tab-size: 2; }
+    .output-area.empty {
+      display: flex; align-items: center; justify-content: center;
+      color: var(--text-muted); font-family: 'Inter', sans-serif;
+      font-size: 13px; white-space: normal; text-align: center;
+    }
+    .output-area.error-state { border-color: var(--error); box-shadow: 0 0 0 3px var(--error-glow); }
+    .output-area.success-state { border-color: var(--success); box-shadow: 0 0 0 3px var(--success-glow); }
+
+    /* ── Buttons ────────────────────────── */
+    .btn-icon {
+      padding: 8px; background: transparent; border: 1px solid transparent;
+      border-radius: 8px; cursor: pointer; color: var(--text-muted);
+      transition: all var(--transition); display: flex; align-items: center; justify-content: center;
+    }
+    .btn-icon:hover { background: var(--bg-tertiary); color: var(--text-primary); border-color: var(--border); }
+    .btn-icon svg { width: 16px; height: 16px; }
+
+    /* ── Toast ──────────────────────────── */
+    .toast {
+      position: fixed; bottom: 28px; left: 50%;
+      transform: translateX(-50%) translateY(80px);
+      background: var(--bg-tertiary); color: var(--text-primary);
+      border: 1px solid var(--border); padding: 10px 20px;
+      border-radius: 10px; font-size: 13px; font-weight: 500;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4); opacity: 0;
+      transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+      z-index: 100; pointer-events: none;
+    }
+    .toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ── JSON colours ──────────────────── */
+    .json-key { color: var(--json-key); }
+    .json-string { color: var(--json-string); }
+    .json-number { color: var(--json-number); }
+    .json-bool { color: var(--json-bool); }
+    .json-null { color: var(--json-null); }
+    .json-bracket { color: var(--json-bracket); }
+    .json-error { color: var(--error); }
+
+    /* ── Scrollbar ─────────────────────── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3a3a50; }
+
+    @keyframes pulse-border {
+      0% { box-shadow: 0 0 0 3px var(--success-glow); }
+      50% { box-shadow: 0 0 0 6px var(--success-glow); }
+      100% { box-shadow: 0 0 0 3px var(--success-glow); }
+    }
+    .output-area.success-state { animation: pulse-border 0.6s ease; }
+
+    /* ════════════════════════════════════════
+       NODE GRAPH
+       ════════════════════════════════════════ */
+
+    .graph-viewport {
+      flex: 1; width: 100%;
+      background: #101018;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden; position: relative;
+      cursor: grab;
+    }
+    .graph-viewport:active { cursor: grabbing; }
+
+    .graph-grid {
+      position: absolute; inset: -20000px;
+      background:
+        linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px);
+      background-size: 16px 16px, 16px 16px, 128px 128px, 128px 128px;
+      pointer-events: none;
+    }
+
+    .graph-inner {
+      position: absolute; top: 0; left: 0;
+      transform-origin: 0 0;
+    }
+
+    .graph-wires {
+      position: absolute; top: 0; left: 0;
+      width: 1px; height: 1px;
+      overflow: visible; pointer-events: none; z-index: 1;
+    }
+
+    .graph-controls {
+      position: absolute; bottom: 12px; right: 12px;
+      display: flex; gap: 4px; z-index: 10;
+    }
+    .graph-controls button {
+      width: 32px; height: 32px; border-radius: 6px;
+      background: rgba(18, 18, 26, 0.85); border: 1px solid var(--border);
+      color: var(--text-secondary); font-size: 14px; font-weight: 600;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: all 0.15s; backdrop-filter: blur(8px);
+    }
+    .graph-controls button:hover { background: var(--bg-tertiary); color: var(--text-primary); border-color: #3a3a50; }
+    .graph-controls button svg { width: 14px; height: 14px; }
+
+    .graph-empty {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      color: var(--text-muted); font-size: 13px; z-index: 5;
+      pointer-events: none;
+    }
+
+    /* ── UE Nodes ──────────────────────── */
+    .ue-node {
+      position: absolute; min-width: 160px;
+      background: rgba(22, 22, 30, 0.96);
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 8px;
+      box-shadow: 0 6px 32px rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.3);
+      font-family: 'Inter', sans-serif;
+      user-select: none; z-index: 2;
+      transition: box-shadow 0.15s;
+    }
+    .ue-node:hover {
+      box-shadow: 0 8px 40px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.1);
+    }
+    .ue-node.selected {
+      box-shadow: 0 0 0 2px #f5a623, 0 0 24px rgba(245, 166, 35, 0.25), 0 8px 40px rgba(0,0,0,0.5);
+    }
+    .ue-node.selected .ue-node-header::before {
+      content: ''; position: absolute; inset: 0;
+      background: rgba(245, 166, 35, 0.08);
+      pointer-events: none; border-radius: 7px 7px 0 0;
+    }
+    .ue-node.dragging {
+      z-index: 100;
+      box-shadow: 0 12px 48px rgba(0,0,0,0.7), 0 0 0 2px rgba(255,255,255,0.12);
+    }
+
+    .ue-node-header {
+      padding: 7px 14px 6px; border-radius: 7px 7px 0 0;
+      cursor: grab; position: relative; overflow: hidden;
+    }
+    .ue-node-header::after {
+      content: ''; position: absolute; inset: 0;
+      background: linear-gradient(180deg, rgba(255,255,255,0.08) 0%, transparent 100%);
+      pointer-events: none;
+    }
+    .ue-node.dragging .ue-node-header { cursor: grabbing; }
+
+    .ue-node-subtitle {
+      font-size: 8px; font-weight: 700; letter-spacing: 1.2px;
+      text-transform: uppercase; opacity: 0.6; color: #fff; line-height: 1.2;
+    }
+    .ue-node-title {
+      font-size: 12px; font-weight: 600; color: #fff;
+      line-height: 1.3; white-space: nowrap;
+    }
+
+    .ue-node-body { padding: 6px 0 8px; }
+
+    .ue-pin-columns { display: flex; justify-content: space-between; gap: 24px; }
+    .ue-pin-col { display: flex; flex-direction: column; }
+
+    .ue-pin {
+      display: flex; align-items: center; gap: 7px;
+      padding: 2.5px 12px; font-size: 11px; color: #bbb; white-space: nowrap;
+    }
+    .ue-pin.output { justify-content: flex-end; }
+
+    .ue-pin-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      flex-shrink: 0; transition: box-shadow 0.2s; position: relative;
+    }
+    .ue-pin-dot.filled { background: var(--pin-color); box-shadow: 0 0 6px var(--pin-color); }
+    .ue-pin-dot.hollow { background: transparent; border: 2px solid var(--pin-color); }
+    .ue-pin-dot.exec-shape {
+      border-radius: 2px; width: 12px; height: 12px;
+      clip-path: polygon(0% 0%, 65% 0%, 100% 50%, 65% 100%, 0% 100%);
+    }
+
+    .ue-pin-label { line-height: 1; }
+    .ue-pin-default { font-size: 10px; color: var(--text-muted); margin-left: 2px; }
+
+    .wire { fill: none; stroke-linecap: round; }
+
+    /* ── Responsive ────────────────────── */
+    @media (max-width: 700px) {
+      header { padding: 16px 16px; }
+      .main { padding: 0 16px 16px; }
+      .tab { padding: 6px 12px; font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">UE</div>
+    <h1>Object → JSON <span>Converter</span></h1>
+  </header>
+
+  <div class="main">
+    <!-- Tab bar -->
+    <div class="tab-bar">
+      <div class="tab-group">
+        <button class="tab active" data-tab="input" id="tabInput">Begin Object</button>
+        <button class="tab" data-tab="json" id="tabJson">JSON</button>
+        <button class="tab" data-tab="graph" id="tabGraph">Node Graph</button>
+      </div>
+      <div class="actions-row" id="jsonActions" style="display:none">
+        <button class="btn-icon" id="btnCopy" title="Copy JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+        </button>
+        <button class="btn-icon" id="btnDownload" title="Download JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Begin Object input -->
+    <div class="view-panel" id="viewInput">
+      <textarea id="inputArea" spellcheck="false" placeholder="Paste your Unreal Engine Begin Object text here…&#10;&#10;Switch to the JSON or Node Graph tab to see the converted output."></textarea>
+    </div>
+
+    <!-- JSON output -->
+    <div class="view-panel hidden" id="viewJson">
+      <textarea class="output-area" id="jsonArea" spellcheck="false" placeholder="Paste JSON here to convert back to Begin Object..."></textarea>
+    </div>
+
+    <!-- Node Graph -->
+    <div class="view-panel hidden" id="viewGraph">
+      <div class="graph-viewport" id="graphArea">
+        <div class="graph-inner" id="graphInner">
+          <div class="graph-grid"></div>
+          <svg class="graph-wires" id="graphSvg"></svg>
+        </div>
+        <div class="graph-empty" id="graphEmpty">Paste Begin Object text and switch here to see the node graph</div>
+        <div class="graph-controls">
+          <button id="btnZoomIn" title="Zoom in">+</button>
+          <button id="btnZoomOut" title="Zoom out">−</button>
+          <button id="btnFitView" title="Fit to view">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // ════════════════════════════════════════════════════════════════════
+    //  PARSER — Unreal Engine Begin Object → JSON
+    // ════════════════════════════════════════════════════════════════════
+
+    function parseBeginObject(text) {
+      const lines = text.split(/\r?\n/);
+      let idx = 0;
+
+      function skipEmpty() { while (idx < lines.length && lines[idx].trim() === '') idx++; }
+
+      function parseObject() {
+        skipEmpty();
+        if (idx >= lines.length) return null;
+        const headerLine = lines[idx].trim();
+        const beginMatch = headerLine.match(/^Begin\s+(Object|Map|Actor|Level|Surface)(.*)$/i);
+        if (!beginMatch) return null;
+
+        const blockType = beginMatch[1], attrsStr = beginMatch[2].trim();
+        const obj = {};
+        const headerAttrs = parseInlineAttrs(attrsStr);
+        if (Object.keys(headerAttrs).length > 0) obj['_header'] = headerAttrs;
+        obj['_type'] = blockType;
+
+        idx++;
+        const children = [];
+
+        while (idx < lines.length) {
+          skipEmpty();
+          if (idx >= lines.length) break;
+
+          let trimmed = lines[idx].trim();
+          while (!isLineBalanced(trimmed) && idx + 1 < lines.length) {
+            idx++;
+            trimmed += ' ' + lines[idx].trim();
+          }
+
+          if (/^End\s+(Object|Map|Actor|Level|Surface)/i.test(trimmed)) { idx++; break; }
+
+          if (/^Begin\s+(Object|Map|Actor|Level|Surface)/i.test(trimmed)) {
+            const child = parseObject();
+            if (child) children.push(child);
+            continue;
+          }
+
+          if (/^CustomProperties\s+/i.test(trimmed)) {
+            const cp = parseCustomProperties(trimmed);
+            if (cp) {
+              if (!('CustomProperties' in obj)) obj.CustomProperties = [];
+              obj.CustomProperties.push(cp);
+            }
+            idx++; continue;
+          }
+
+          const kvResult = parseKVLine(trimmed);
+          if (kvResult) {
+            const { key, value } = kvResult;
+            if (key in obj) {
+              if (!Array.isArray(obj[key])) obj[key] = [obj[key]];
+              obj[key].push(value);
+            } else { obj[key] = value; }
+          }
+          idx++;
+        }
+
+        if (children.length > 0) obj['_children'] = children;
+        return obj;
+      }
+
+      function parseInlineAttrs(str) {
+        const attrs = {};
+        const re = /(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+)/g;
+        let m;
+        while ((m = re.exec(str)) !== null) {
+          let val = m[2];
+          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
+            val = val.slice(1, -1);
+          attrs[m[1]] = val;
+        }
+        return attrs;
+      }
+
+      function isLineBalanced(line) {
+        let depth = 0, inQ = false, qc = '';
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (inQ) { if (ch === '\\') { i++; continue; } if (ch === qc) inQ = false; continue; }
+          if (ch === '"' || ch === "'") { inQ = true; qc = ch; continue; }
+          if (ch === '(') depth++;
+          if (ch === ')') depth--;
+        }
+        return depth === 0 && !inQ;
+      }
+
+      function parseCustomProperties(line) {
+        const afterKw = line.substring('CustomProperties'.length).trim();
+        const firstParen = afterKw.indexOf('(');
+        if (firstParen === -1) return { _cpType: afterKw };
+        const cpType = afterKw.substring(0, firstParen).trim();
+        let content = afterKw.substring(firstParen);
+        if (content.startsWith('(') && content.endsWith(')')) content = content.slice(1, -1);
+        const data = parseParenGroup(content);
+        data._cpType = cpType;
+        return data;
+      }
+
+      function parseKVLine(line) {
+        let eqIdx = -1, parenDepth = 0, inQuote = false, quoteChar = '';
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (inQuote) { if (ch === '\\') { i++; continue; } if (ch === quoteChar) inQuote = false; continue; }
+          if (ch === '"' || ch === "'") { inQuote = true; quoteChar = ch; continue; }
+          if (ch === '(') { parenDepth++; continue; }
+          if (ch === ')') { parenDepth--; continue; }
+          if (ch === '=' && parenDepth === 0) { eqIdx = i; break; }
+        }
+        if (eqIdx <= 0) return null;
+        return { key: line.substring(0, eqIdx).trim(), value: parseValue(line.substring(eqIdx + 1).trim()) };
+      }
+
+      function parseValue(raw) {
+        if (raw === '') return '';
+        if (raw === 'True' || raw === 'true') return true;
+        if (raw === 'False' || raw === 'false') return false;
+        if (raw === 'None' || raw === 'none') return null;
+        if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
+          return raw.slice(1, -1);
+        if (raw.startsWith('(') && raw.endsWith(')'))
+          return parseParenGroup(raw.slice(1, -1));
+        if (/^[+-]?\d+\.\d+(f)?$/.test(raw)) return parseFloat(raw);
+        if (/^[+-]?\d+$/.test(raw)) { const n = parseInt(raw, 10); return Number.isSafeInteger(n) ? n : raw; }
+        if (/^0x[0-9A-Fa-f]+$/.test(raw)) return parseInt(raw, 16);
+        return raw;
+      }
+
+      function parseParenGroup(inner) {
+        inner = inner.trim();
+        if (inner === '') return {};
+        const parts = splitTopLevel(inner, ',');
+        const isStruct = parts.every(p => {
+          const t = p.trim(); let d = 0, inQ = false, qc = '';
+          for (let i = 0; i < t.length; i++) {
+            const ch = t[i];
+            if (inQ) { if (ch === '\\') { i++; continue; } if (ch === qc) inQ = false; continue; }
+            if (ch === '"' || ch === "'") { inQ = true; qc = ch; continue; }
+            if (ch === '(') d++; if (ch === ')') d--;
+            if (ch === '=' && d === 0) return true;
+          }
+          return false;
+        });
+        if (isStruct) {
+          const obj = {};
+          for (const part of parts) {
+            const kv = parseKVLine(part.trim());
+            if (kv) {
+              if (kv.key in obj) {
+                if (!Array.isArray(obj[kv.key])) obj[kv.key] = [obj[kv.key]];
+                obj[kv.key].push(kv.value);
+              } else { obj[kv.key] = kv.value; }
+            }
+          }
+          return obj;
+        }
+        return parts.map(p => parseValue(p.trim()));
+      }
+
+      function splitTopLevel(str, delimiter) {
+        const result = []; let depth = 0, inQuote = false, quoteChar = '', current = '';
+        for (let i = 0; i < str.length; i++) {
+          const ch = str[i];
+          if (inQuote) {
+            current += ch;
+            if (ch === '\\' && i + 1 < str.length) { current += str[++i]; continue; }
+            if (ch === quoteChar) inQuote = false; continue;
+          }
+          if (ch === '"' || ch === "'") { inQuote = true; quoteChar = ch; current += ch; continue; }
+          if (ch === '(') { depth++; current += ch; continue; }
+          if (ch === ')') { depth--; current += ch; continue; }
+          if (ch === delimiter && depth === 0) { result.push(current); current = ''; continue; }
+          current += ch;
+        }
+        if (current.trim() !== '') result.push(current);
+        return result;
+      }
+
+      const results = [];
+      while (idx < lines.length) {
+        skipEmpty();
+        if (idx >= lines.length) break;
+        if (/^Begin\s+(Object|Map|Actor|Level|Surface)/i.test(lines[idx].trim())) {
+          const obj = parseObject();
+          if (obj) results.push(obj);
+        } else { idx++; }
+      }
+      if (results.length === 0) throw new Error('No "Begin Object" blocks found in the input.');
+      return results.length === 1 ? results[0] : results;
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    //  JSON → Begin Object
+    // ════════════════════════════════════════════════════════════════════
+
+    function jsonToBeginObject(json) {
+      const objects = Array.isArray(json) ? json : [json];
+      let out = '';
+      for (const obj of objects) {
+        out += stringifyObject(obj, 0) + '\n';
+      }
+      return out.trim();
+    }
+
+    function stringifyObject(obj, indentDepth) {
+      let indent = '   '.repeat(indentDepth);
+      let out = '';
+
+      const type = obj._type || 'Object';
+      let header = `Begin ${type}`;
+      if (obj._header) {
+        for (const [k, v] of Object.entries(obj._header)) {
+          if (k === 'Name' && !v.startsWith('"')) header += ` ${k}="${v}"`;
+          else header += ` ${k}=${v}`;
+        }
+      }
+      out += indent + header + '\n';
+
+      for (const [k, v] of Object.entries(obj)) {
+        if (k === '_type' || k === '_header' || k === '_children') continue;
+
+        if (k === 'CustomProperties') {
+          const arr = Array.isArray(v) ? v : [v];
+          for (const cp of arr) {
+            const cpType = cp._cpType || 'Pin';
+            out += indent + `   CustomProperties ${cpType} (` + stringifyStruct(cp) + ')\n';
+          }
+          continue;
+        }
+
+        out += indent + `   ${k}=${stringifyValue(v, k)}\n`;
+      }
+
+      if (obj._children) {
+        for (const child of obj._children) {
+          out += stringifyObject(child, indentDepth + 1) + '\n';
+        }
+      }
+
+      out += indent + `End ${type}`;
+      return out;
+    }
+
+    function stringifyStruct(obj) {
+      let parts = [];
+      for (const [k, v] of Object.entries(obj)) {
+        if (k === '_cpType') continue;
+        parts.push(`${k}=${stringifyValue(v, k)}`);
+      }
+      return parts.join(',');
+    }
+
+    function stringifyValue(v, k) {
+      if (v === null) return 'None';
+      if (typeof v === 'boolean') return v ? 'True' : 'False';
+      if (typeof v === 'number') {
+        let s = v.toString();
+        if (s.includes('.') && s.split('.')[1].length > 6) s = v.toFixed(6);
+        return s;
+      }
+      if (typeof v === 'string') {
+        if (v === '') return '""';
+        if (v.startsWith('(') || v.startsWith('/')) return v;
+        if (k === 'PinId' || k === 'PersistentGuid' || k === 'NodeGuid' || k === 'MemberGuid') return v;
+        if (k === 'DefaultSelfMode') return v;
+        if (/^[A-Za-z0-9_]+ [A-Za-z0-9_]+$/.test(v) && k === undefined) return v;
+        if (!v.includes('"') && !v.startsWith("'")) return `"${v}"`;
+        return v;
+      }
+      if (Array.isArray(v)) {
+        const inner = v.map(item => item === '' ? '' : stringifyValue(item)).join(',');
+        return `(${inner})`;
+      }
+      if (typeof v === 'object') {
+        return `(${stringifyStruct(v)})`;
+      }
+      return v;
+    }
+
+    function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    // ════════════════════════════════════════════════════════════════════
+    //  NODE GRAPH — Data Extraction
+    // ════════════════════════════════════════════════════════════════════
+
+    const PIN_COLORS = {
+      exec: '#ffffff', real: '#97D95C', float: '#97D95C', double: '#97D95C',
+      int: '#1CC4A8', int64: '#1CC4A8', integer: '#1CC4A8', byte: '#006D5F',
+      bool: '#CD0000', boolean: '#CD0000', string: '#FF00FF', name: '#8B45FF',
+      text: '#FF7DB0', object: '#0084FF', class: '#8800AA', softobject: '#0084FF',
+      softclass: '#8800AA', struct: '#005599', vector: '#FFC107', rotator: '#99CCFF',
+      transform: '#FF8C00', delegate: '#FF4444', multicastdelegate: '#FF4444',
+      interface: '#AAFFAA', enum: '#00A86B', wildcard: '#808080',
+    };
+    function getPinColor(category) { return PIN_COLORS[(category || 'wildcard').toLowerCase()] || '#808080'; }
+
+    function getNodeColor(className, obj) {
+      const c = className || '';
+      if (c.includes('Event') || c.includes('InputAction') || c.includes('InputKey')) return '#8C1616';
+      if (c.includes('CallFunction')) {
+        const hasExec = obj.CustomProperties?.some(p => p._cpType === 'Pin' && p['PinType.PinCategory'] === 'exec');
+        return hasExec ? '#1B6AC4' : '#3A7D44';
+      }
+      if (c.includes('VariableGet') || c.includes('VariableSet')) return '#2D6E38';
+      if (c.includes('IfThenElse') || c.includes('Select') || c.includes('SwitchEnum')) return '#6E6E6E';
+      if (c.includes('MacroInstance')) return '#6E6E6E';
+      if (c.includes('Timeline')) return '#835C00';
+      if (c.includes('FunctionEntry') || c.includes('FunctionResult')) return '#6C2DC7';
+      if (c.includes('SpawnActor')) return '#1B6AC4';
+      if (c.includes('MakeStruct') || c.includes('BreakStruct')) return '#005599';
+      if (c.includes('Knot') || c.includes('Reroute')) return '#444';
+      return '#3A3A4A';
+    }
+
+    function getNodeTitle(className, obj) {
+      const c = className || '';
+      
+      if (c.includes('FunctionEntry')) {
+        const name = obj.CustomFunctionName || obj.SignatureName || obj.FunctionReference?.MemberName;
+        return name ? name.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2') : 'Function Entry';
+      }
+      if (c.includes('FunctionResult')) return 'Return Node';
+      if (c.includes('CommutativeAssociativeBinaryOperator') || c.includes('PromotableOperator')) {
+        const op = obj.FunctionReference?.MemberName || '';
+        if (op) {
+          const l = op.toLowerCase();
+          if (l.includes('or')) return 'OR';
+          if (l.includes('and')) return 'AND';
+          if (l.includes('add')) return '+';
+          if (l.includes('subtract')) return '-';
+          if (l.includes('multiply')) return '×';
+          if (l.includes('divide')) return '÷';
+          return op.split('_')[0].replace(/([a-z])([A-Z])/g, '$1 $2');
+        }
+      }
+      
+      if (c.includes('CallFunction')) {
+        const ref = obj.FunctionReference;
+        if (ref && ref.MemberName) return ref.MemberName.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+        return 'Function Call';
+      }
+      if (c.includes('VariableGet')) {
+        const ref = obj.VariableReference;
+        return ref?.MemberName ? `${ref.MemberName}` : 'Get Variable';
+      }
+      if (c.includes('VariableSet')) {
+        const ref = obj.VariableReference;
+        return ref?.MemberName ? `SET ${ref.MemberName}` : 'Set Variable';
+      }
+      if (c.includes('CustomEvent')) return obj.CustomFunctionName || 'Custom Event';
+      if (c.includes('Event')) {
+        const evtName = obj.EventReference?.MemberName || '';
+        return evtName ? evtName.replace('ReceiveBegin', 'Event Begin').replace('ReceiveTick', 'Event Tick') : 'Event';
+      }
+      if (c.includes('InputAction')) return obj.InputActionName ? `${obj.InputActionName}` : 'Input Action';
+      if (c.includes('InputAxis')) return obj.InputAxisName ? `${obj.InputAxisName}` : 'Input Axis';
+      if (c.includes('InputKey') || c.includes('InputDebugKey')) {
+        let keyName = '';
+        if (obj.InputKey) {
+          if (typeof obj.InputKey === 'object' && obj.InputKey.KeyName) keyName = obj.InputKey.KeyName;
+          else if (typeof obj.InputKey === 'string') keyName = obj.InputKey;
+        }
+        return keyName ? `${keyName}` : 'Input Key';
+      }
+      const short = c.split('.').pop() || c;
+      return short.replace(/^K2Node_/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+    }
+
+    function getNodeSubtitle(className) {
+      const c = className || '';
+      if (c.includes('CallFunction')) return '';
+      if (c.includes('VariableGet')) return 'GET';
+      if (c.includes('VariableSet')) return 'SET';
+      if (c.includes('Event')) return 'EVENT';
+      if (c.includes('MacroInstance')) return 'MACRO';
+      return '';
+    }
+
+    function extractGraphData(parsed) {
+      const objects = Array.isArray(parsed) ? parsed : [parsed];
+      const nodes = [], connections = [];
+      const connSet = new Set();
+
+      for (let i = 0; i < objects.length; i++) {
+        const obj = objects[i];
+        const className = obj._header?.Class || '';
+        const nodeName = obj._header?.Name || `Node_${i}`;
+        const node = {
+          id: nodeName, className,
+          title: getNodeTitle(className, obj),
+          subtitle: getNodeSubtitle(className),
+          color: getNodeColor(className, obj),
+          x: typeof obj.NodePosX === 'number' ? obj.NodePosX * 0.7 : i * 300,
+          y: typeof obj.NodePosY === 'number' ? obj.NodePosY * 0.7 : 0,
+          pins: [], data: obj,
+        };
+
+        if (obj.CustomProperties) {
+          for (const cp of obj.CustomProperties) {
+            if (cp._cpType !== 'Pin') continue;
+            const pin = {
+              id: cp.PinId || '', name: cp.PinName || '',
+              direction: (cp.Direction === 'EGPD_Output') ? 'output' : 'input',
+              category: cp['PinType.PinCategory'] || 'wildcard',
+              subCategory: cp['PinType.PinSubCategory'] || '',
+              defaultValue: cp.DefaultValue || '',
+              nodeId: nodeName, connected: false,
+            };
+
+            // Hidden pins — only skip "self" if it auto-connects (DefaultSelfMode=Self)
+            if (pin.name === 'self' && pin.category === 'object' && cp.DefaultSelfMode === 'Self') continue;
+            if (cp.bHidden === true) continue;
+
+            // Rename visible "self" pins to "Target" (matches UE display)
+            if (pin.name === 'self') pin.name = 'Target';
+
+            if (cp.LinkedTo) {
+              pin.connected = true;
+              if (pin.direction === 'output') {
+                const links = Array.isArray(cp.LinkedTo) ? cp.LinkedTo : [cp.LinkedTo];
+                for (const link of links) {
+                  if (typeof link === 'string') {
+                    const parts = link.trim().split(/\s+/);
+                    if (parts.length >= 2) {
+                      const key = `${nodeName}:${pin.id}->${parts[0]}:${parts[1]}`;
+                      if (!connSet.has(key)) {
+                        connSet.add(key);
+                        connections.push({
+                          fromNode: nodeName, fromPin: pin.id,
+                          toNode: parts[0], toPin: parts[1],
+                          color: getPinColor(pin.category),
+                          isExec: pin.category === 'exec',
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            if (cp.LinkedTo && pin.direction === 'input') pin.connected = true;
+
+            node.pins.push(pin);
+          }
+        }
+        nodes.push(node);
+      }
+      return { nodes, connections };
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    //  NODE GRAPH — Rendering
+    // ════════════════════════════════════════════════════════════════════
+
+    let graphData = null;
+    let panX = 0, panY = 0, zoom = 1;
+    let isPanning = false, panStartX = 0, panStartY = 0;
+    let dragNode = null, dragOffsetX = 0, dragOffsetY = 0;
+    let didDrag = false, didPan = false;
+
+    // ── Selection state ──
+    const selectedNodes = new Set();
+    let originalInputText = '';
+    let objectBlocks = [];
+
+    const graphArea   = document.getElementById('graphArea');
+    const graphInner  = document.getElementById('graphInner');
+    const graphSvg    = document.getElementById('graphSvg');
+    const graphEmpty  = document.getElementById('graphEmpty');
+
+    function renderGraph(data) {
+      graphData = data;
+      selectedNodes.clear();
+      graphEmpty.style.display = data.nodes.length ? 'none' : '';
+
+      graphInner.querySelectorAll('.ue-node').forEach(n => n.remove());
+      graphSvg.innerHTML = '';
+
+      for (const node of data.nodes) {
+        const el = createNodeElement(node);
+        graphInner.appendChild(el);
+        node._el = el;
+      }
+
+      requestAnimationFrame(() => {
+        drawAllWires(data);
+        fitView(data);
+      });
+    }
+
+    function createNodeElement(node) {
+      const inputPins = node.pins.filter(p => p.direction === 'input');
+      const outputPins = node.pins.filter(p => p.direction === 'output');
+
+      const el = document.createElement('div');
+      el.className = 'ue-node';
+      el.style.left = node.x + 'px';
+      el.style.top = node.y + 'px';
+      el.setAttribute('data-node-id', node.id);
+
+      el.innerHTML = `
+        <div class="ue-node-header" style="background:${node.color}">
+          ${node.subtitle ? `<div class="ue-node-subtitle">${node.subtitle}</div>` : ''}
+          <div class="ue-node-title">${esc(node.title)}</div>
+        </div>
+        <div class="ue-node-body">
+          <div class="ue-pin-columns">
+            <div class="ue-pin-col ue-pin-col-left">
+              ${inputPins.map(p => pinHTML(p, 'input')).join('')}
+            </div>
+            <div class="ue-pin-col ue-pin-col-right">
+              ${outputPins.map(p => pinHTML(p, 'output')).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Dragging (mousedown on header)
+      const header = el.querySelector('.ue-node-header');
+      header.addEventListener('mousedown', e => {
+        e.stopPropagation();
+        didDrag = false;
+        const vpRect = graphArea.getBoundingClientRect();
+        const gx = (e.clientX - vpRect.left - panX) / zoom;
+        const gy = (e.clientY - vpRect.top - panY) / zoom;
+        dragNode = { el, node };
+        dragOffsetX = gx - node.x;
+        dragOffsetY = gy - node.y;
+        el.classList.add('dragging');
+      });
+
+      // Click (selection) — fires after mouseup; ignored if a drag occurred
+      el.addEventListener('click', e => {
+        if (didDrag) return;
+        e.stopPropagation();
+        if (e.shiftKey) {
+          toggleNodeSelection(node.id);
+        } else {
+          selectSingleNode(node.id);
+        }
+      });
+
+      return el;
+    }
+
+    function pinHTML(pin, direction) {
+      const color = getPinColor(pin.category);
+      const isExec = pin.category === 'exec';
+      const filled = pin.connected ? 'filled' : 'hollow';
+      const execCls = isExec ? ' exec-shape' : '';
+      const dot = `<span class="ue-pin-dot ${filled}${execCls}" style="--pin-color:${color}" data-pin-id="${pin.id}" data-node-id="${pin.nodeId}"></span>`;
+      const label = `<span class="ue-pin-label">${esc(pin.name)}</span>`;
+      const defVal = (!pin.connected && pin.defaultValue && direction === 'input' && pin.category !== 'exec')
+        ? `<span class="ue-pin-default">${esc(String(pin.defaultValue))}</span>` : '';
+
+      if (direction === 'input') return `<div class="ue-pin input">${dot}${label}${defVal}</div>`;
+      return `<div class="ue-pin output">${label}${dot}</div>`;
+    }
+
+    // ── Wire Drawing ────────────────────────────────────────────────────
+
+    function drawAllWires(data) {
+      graphSvg.innerHTML = '';
+      for (const conn of data.connections) {
+        const fromDot = graphInner.querySelector(`.ue-pin-dot[data-node-id="${conn.fromNode}"][data-pin-id="${conn.fromPin}"]`);
+        const toDot = graphInner.querySelector(`.ue-pin-dot[data-node-id="${conn.toNode}"][data-pin-id="${conn.toPin}"]`);
+        if (!fromDot || !toDot) continue;
+        const p1 = getPinPos(fromDot), p2 = getPinPos(toDot);
+        drawWire(p1.x, p1.y, p2.x, p2.y, conn.color, conn.isExec);
+      }
+    }
+
+    function getPinPos(dotEl) {
+      const vpRect = graphArea.getBoundingClientRect();
+      const r = dotEl.getBoundingClientRect();
+      return {
+        x: (r.left + r.width / 2 - vpRect.left - panX) / zoom,
+        y: (r.top + r.height / 2 - vpRect.top - panY) / zoom,
+      };
+    }
+
+    function drawWire(x1, y1, x2, y2, color, isExec) {
+      const dx = Math.abs(x2 - x1);
+      const offset = Math.max(dx * 0.5, 60);
+      const d = `M${x1},${y1} C${x1 + offset},${y1} ${x2 - offset},${y2} ${x2},${y2}`;
+
+      const shadow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      shadow.setAttribute('d', d);
+      shadow.setAttribute('stroke', 'rgba(0,0,0,0.45)');
+      shadow.setAttribute('stroke-width', isExec ? '5' : '4');
+      shadow.setAttribute('fill', 'none');
+      shadow.setAttribute('stroke-linecap', 'round');
+      graphSvg.appendChild(shadow);
+
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', isExec ? '3' : '2');
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('opacity', '0.9');
+      graphSvg.appendChild(path);
+    }
+
+    // ── Pan / Zoom ──────────────────────────────────────────────────────
+
+    function updateTransform() {
+      graphInner.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+    }
+
+    graphArea.addEventListener('mousedown', e => {
+      if (e.target.closest('.ue-node') || e.target.closest('.graph-controls')) return;
+      isPanning = true;
+      didPan = false;
+      panStartX = e.clientX - panX;
+      panStartY = e.clientY - panY;
+    });
+
+    // Background click (deselect)
+    graphArea.addEventListener('click', e => {
+      if (e.target.closest('.ue-node') || e.target.closest('.graph-controls')) return;
+      if (didPan) return;
+      clearSelection();
+    });
+
+    document.addEventListener('mousemove', e => {
+      if (isPanning) {
+        const newPanX = e.clientX - panStartX;
+        const newPanY = e.clientY - panStartY;
+        if (Math.abs(newPanX - panX) > 3 || Math.abs(newPanY - panY) > 3) didPan = true;
+        panX = newPanX;
+        panY = newPanY;
+        updateTransform();
+      }
+      if (dragNode) {
+        didDrag = true;
+        const vpRect = graphArea.getBoundingClientRect();
+        const gx = (e.clientX - vpRect.left - panX) / zoom;
+        const gy = (e.clientY - vpRect.top - panY) / zoom;
+        dragNode.node.x = gx - dragOffsetX;
+        dragNode.node.y = gy - dragOffsetY;
+        dragNode.el.style.left = dragNode.node.x + 'px';
+        dragNode.el.style.top = dragNode.node.y + 'px';
+        drawAllWires(graphData);
+      }
+    });
+
+    document.addEventListener('mouseup', () => {
+      isPanning = false;
+      if (dragNode) {
+        dragNode.el.classList.remove('dragging');
+        dragNode = null;
+      }
+    });
+
+    graphArea.addEventListener('wheel', e => {
+      e.preventDefault();
+      const vpRect = graphArea.getBoundingClientRect();
+      const mx = e.clientX - vpRect.left;
+      const my = e.clientY - vpRect.top;
+      const prevZoom = zoom;
+      zoom *= e.deltaY > 0 ? 0.9 : 1.1;
+      zoom = Math.max(0.15, Math.min(3, zoom));
+      panX = mx - (mx - panX) * (zoom / prevZoom);
+      panY = my - (my - panY) * (zoom / prevZoom);
+      updateTransform();
+    }, { passive: false });
+
+    document.getElementById('btnZoomIn').addEventListener('click', () => { zoom = Math.min(3, zoom * 1.2); updateTransform(); });
+    document.getElementById('btnZoomOut').addEventListener('click', () => { zoom = Math.max(0.15, zoom / 1.2); updateTransform(); });
+    document.getElementById('btnFitView').addEventListener('click', () => { if (graphData) fitView(graphData); });
+
+    function fitView(data) {
+      if (!data.nodes.length) return;
+      const vpRect = graphArea.getBoundingClientRect();
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const node of data.nodes) {
+        const el = node._el;
+        const w = el ? el.offsetWidth : 200;
+        const h = el ? el.offsetHeight : 80;
+        minX = Math.min(minX, node.x);
+        minY = Math.min(minY, node.y);
+        maxX = Math.max(maxX, node.x + w);
+        maxY = Math.max(maxY, node.y + h);
+      }
+
+      const cw = maxX - minX, ch = maxY - minY;
+      const pad = 50;
+      const sx = (vpRect.width - pad * 2) / (cw || 1);
+      const sy = (vpRect.height - pad * 2) / (ch || 1);
+      zoom = Math.min(sx, sy, 1.5);
+      zoom = Math.max(zoom, 0.15);
+
+      panX = vpRect.width / 2 - ((minX + maxX) / 2) * zoom;
+      panY = vpRect.height / 2 - ((minY + maxY) / 2) * zoom;
+      updateTransform();
+
+      requestAnimationFrame(() => drawAllWires(data));
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    //  UI WIRING
+    // ════════════════════════════════════════════════════════════════════
+
+    const inputArea   = document.getElementById('inputArea');
+    const jsonArea    = document.getElementById('jsonArea');
+    const btnCopy     = document.getElementById('btnCopy');
+    const btnDownload = document.getElementById('btnDownload');
+    const toast       = document.getElementById('toast');
+    const tabInput    = document.getElementById('tabInput');
+    const tabJson     = document.getElementById('tabJson');
+    const tabGraph    = document.getElementById('tabGraph');
+    const jsonActions = document.getElementById('jsonActions');
+    const viewInput   = document.getElementById('viewInput');
+    const viewJson    = document.getElementById('viewJson');
+    const viewGraph   = document.getElementById('viewGraph');
+
+    let lastJSON = null;
+    let activeTab = 'input';
+    let activeSource = 'input';
+    let needsConvert = false;
+
+    // Mark as needing conversion when user types/pastes
+    inputArea.addEventListener('input', () => { needsConvert = true; activeSource = 'input'; });
+    jsonArea.addEventListener('input', () => { needsConvert = true; activeSource = 'json'; });
+
+    // ── Tab switching ───────────────────────────────────────────────────
+
+    function switchTab(tab) {
+      // Auto-convert when leaving input tab (or when switching to json/graph for the first time)
+      if (tab !== 'input' && needsConvert) {
+        doConvert();
+      }
+
+      activeTab = tab;
+      tabInput.classList.toggle('active', tab === 'input');
+      tabJson.classList.toggle('active', tab === 'json');
+      tabGraph.classList.toggle('active', tab === 'graph');
+
+      viewInput.classList.toggle('hidden', tab !== 'input');
+      viewJson.classList.toggle('hidden', tab !== 'json');
+      viewGraph.classList.toggle('hidden', tab !== 'graph');
+
+      jsonActions.style.display = tab === 'json' ? '' : 'none';
+
+      if (tab === 'graph' && graphData) {
+        requestAnimationFrame(() => fitView(graphData));
+      }
+    }
+
+    tabInput.addEventListener('click', () => switchTab('input'));
+    tabJson.addEventListener('click', () => switchTab('json'));
+    tabGraph.addEventListener('click', () => switchTab('graph'));
+
+    // ── Convert ─────────────────────────────────────────────────────────
+
+    function doConvert() {
+      needsConvert = false;
+
+      if (activeSource === 'input') {
+        const text = inputArea.value.trim();
+        if (!text) {
+          lastJSON = null;
+          graphData = null;
+          jsonArea.value = '';
+          jsonArea.classList.remove('error-state');
+          renderGraph({nodes:[], connections:[]});
+          return;
+        }
+        try {
+          originalInputText = text;
+          objectBlocks = extractObjectBlocks(text);
+
+          const result = parseBeginObject(text);
+          lastJSON = result;
+          
+          jsonArea.classList.remove('error-state');
+          jsonArea.value = JSON.stringify(result, null, 2);
+
+          const gd = extractGraphData(result);
+          renderGraph(gd);
+        } catch (err) {
+          lastJSON = null;
+          jsonArea.classList.add('error-state');
+          jsonArea.value = 'Error parsing Begin Object text:\n' + err.message;
+        }
+      } else if (activeSource === 'json') {
+        const text = jsonArea.value.trim();
+        if (!text) {
+          lastJSON = null;
+          graphData = null;
+          inputArea.value = '';
+          renderGraph({nodes:[], connections:[]});
+          return;
+        }
+        try {
+          const result = JSON.parse(text);
+          lastJSON = result;
+          
+          const beginObjText = jsonToBeginObject(result);
+          inputArea.value = beginObjText;
+          originalInputText = beginObjText;
+          objectBlocks = extractObjectBlocks(beginObjText);
+          
+          jsonArea.classList.remove('error-state');
+          const gd = extractGraphData(result);
+          renderGraph(gd);
+        } catch (err) {
+          jsonArea.classList.add('error-state');
+          showToast('Invalid JSON: ' + err.message);
+        }
+      }
+    }
+
+    // ── Object block extraction (maps node Name → source text) ──────────
+
+    function extractObjectBlocks(text) {
+      const lines = text.split(/\r?\n/);
+      const blocks = [];
+      let depth = 0, startIdx = -1, blockName = '';
+
+      for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i].trim();
+        const beginMatch = trimmed.match(/^Begin\s+(Object|Map|Actor|Level|Surface)\b(.*)$/i);
+        if (beginMatch) {
+          if (depth === 0) {
+            startIdx = i;
+            const nameMatch = beginMatch[2].match(/Name\s*=\s*"([^"]+)"/);
+            blockName = nameMatch ? nameMatch[1] : `Block_${blocks.length}`;
+          }
+          depth++;
+        }
+        if (/^End\s+(Object|Map|Actor|Level|Surface)\b/i.test(trimmed)) {
+          depth--;
+          if (depth === 0 && startIdx >= 0) {
+            blocks.push({ name: blockName, text: lines.slice(startIdx, i + 1).join('\n') });
+            startIdx = -1;
+          }
+        }
+      }
+      return blocks;
+    }
+
+    // ── Node selection ───────────────────────────────────────────────────
+
+    function selectSingleNode(nodeId) {
+      selectedNodes.clear();
+      selectedNodes.add(nodeId);
+      applySelectionVisuals();
+      updateInputForSelection();
+    }
+
+    function toggleNodeSelection(nodeId) {
+      if (selectedNodes.has(nodeId)) selectedNodes.delete(nodeId);
+      else selectedNodes.add(nodeId);
+      applySelectionVisuals();
+      if (selectedNodes.size === 0) {
+        inputArea.value = originalInputText;
+      } else {
+        updateInputForSelection();
+      }
+    }
+
+    function clearSelection() {
+      if (selectedNodes.size === 0) return;
+      selectedNodes.clear();
+      applySelectionVisuals();
+      inputArea.value = originalInputText;
+    }
+
+    function applySelectionVisuals() {
+      if (!graphData) return;
+      for (const node of graphData.nodes) {
+        if (node._el) node._el.classList.toggle('selected', selectedNodes.has(node.id));
+      }
+    }
+
+    function updateInputForSelection() {
+      const selBlocks = objectBlocks.filter(b => selectedNodes.has(b.name));
+      if (selBlocks.length === 0) {
+        inputArea.value = originalInputText;
+        return;
+      }
+      inputArea.value = selBlocks.map(b => b.text).join('\n');
+    }
+
+    // ── Copy / Download ─────────────────────────────────────────────────
+
+    btnCopy.addEventListener('click', () => {
+      if (!lastJSON) { showToast('Nothing to copy'); return; }
+      navigator.clipboard.writeText(JSON.stringify(lastJSON, null, 2)).then(() => showToast('Copied to clipboard'));
+    });
+
+    btnDownload.addEventListener('click', () => {
+      if (!lastJSON) { showToast('Nothing to download'); return; }
+      const blob = new Blob([JSON.stringify(lastJSON, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'ue_object.json'; a.click();
+      URL.revokeObjectURL(url);
+      showToast('Download started');
+    });
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add('visible');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => toast.classList.remove('visible'), 2000);
+    }
+  </script>
+</body>
+</html>
